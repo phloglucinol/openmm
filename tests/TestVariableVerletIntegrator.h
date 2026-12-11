@@ -36,6 +36,7 @@
 #include "openmm/VariableVerletIntegrator.h"
 #include "SimTKOpenMMRealType.h"
 #include "sfmt/SFMT.h"
+#include <cmath>
 #include <iostream>
 #include <vector>
 
@@ -43,6 +44,143 @@ using namespace OpenMM;
 using namespace std;
 
 const double TOL = 1e-5;
+
+void testTimeConsistency(int scenario) {
+    // 0: capped step(1) and step(N); 1: capped stepTo() with a final partial step;
+    // 2: endpoint roundoff; 3: single precision cap/endpoint alias;
+    // 4: error-limited stepTo(); 5: uncapped stepTo() and no-op targets.
+    ASSERT(scenario >= 0 && scenario < 6);
+    double initialTime = 0.5;
+    double maximumStepSize = 0.125;
+    double targetTime = 1.01;
+    double errorTolerance = 1.0;
+    long long expectedSteps = 5;
+    if (scenario == 0) {
+        targetTime = 1.5;
+        expectedSteps = 8;
+    }
+    else if (scenario == 2) {
+        // Both targetTime-initialTime and initialTime+1 round to 1, so snapping
+        // to the endpoint is required to finish in one step.
+        initialTime = std::ldexp(1.0, -53);
+        maximumStepSize = 2.0;
+        targetTime = std::nextafter(1.0, 2.0);
+        expectedSteps = 1;
+    }
+    else if (scenario == 3) {
+        // The double remaining time exceeds the cap, but their float values
+        // are equal and exceed the remaining time.  The endpoint must be exact.
+        initialTime = 1.0;
+        maximumStepSize = 0.1;
+        targetTime = 1.1;
+        expectedSteps = 1;
+    }
+    else if (scenario == 4) {
+        maximumStepSize = 2.0;
+        targetTime = 0.6;
+        errorTolerance = 1e-4;
+        expectedSteps = 8;
+    }
+    else if (scenario == 5) {
+        maximumStepSize = 0.0;
+        expectedSteps = 1;
+    }
+
+    // The constant force makes the unconstrained step size finite: about 1.316
+    // for tolerance 1, or 0.01316 for tolerance 1e-4.  Motion in y is force-free,
+    // so its displacement independently measures the actual elapsed time.
+    System system;
+    system.addParticle(1.0);
+    CustomExternalForce* force = new CustomExternalForce("-x");
+    force->addParticle(0);
+    system.addForce(force);
+    VariableVerletIntegrator integrator(errorTolerance);
+    integrator.setMaximumStepSize(maximumStepSize);
+    Context context(system, integrator, platform);
+    context.setPositions(vector<Vec3>(1, Vec3(0, 0, 0)));
+    context.setVelocities(vector<Vec3>(1, Vec3(0, 1, 0)));
+    context.setTime(initialTime);
+    const long long initialStepCount = context.getStepCount();
+
+    if (scenario == 0) {
+        double elapsed = 0.0;
+        for (int i = 0; i < 3; i++) {
+            integrator.step(1);
+            double dt = integrator.getStepSize();
+            ASSERT(std::isfinite(dt));
+            ASSERT_EQUAL(maximumStepSize, dt);
+            elapsed += dt;
+            State state = context.getState(State::Positions | State::Velocities);
+            ASSERT(std::isfinite(state.getTime()));
+            ASSERT_EQUAL(initialTime+elapsed, state.getTime());
+            ASSERT_EQUAL(initialStepCount+i+1, state.getStepCount());
+            ASSERT_EQUAL_TOL(elapsed, state.getPositions()[0][1], 1e-6);
+        }
+        integrator.step(5);
+        elapsed += 5*maximumStepSize;
+        targetTime = initialTime+elapsed;
+    }
+    else {
+        integrator.stepTo(targetTime);
+    }
+
+    State state = context.getState(State::Positions | State::Velocities);
+    double dt = integrator.getStepSize();
+    ASSERT(std::isfinite(state.getTime()));
+    ASSERT(std::isfinite(dt));
+    ASSERT(dt > 0);
+    ASSERT_EQUAL(targetTime, state.getTime());
+    ASSERT_EQUAL(expectedSteps, state.getStepCount()-initialStepCount);
+    if (maximumStepSize > 0) {
+        ASSERT(dt <= maximumStepSize || dt == (double) (float) maximumStepSize);
+    }
+    for (int i = 0; i < 3; i++) {
+        ASSERT(std::isfinite(state.getPositions()[0][i]));
+        ASSERT(std::isfinite(state.getVelocities()[0][i]));
+    }
+    ASSERT_EQUAL_TOL(targetTime-initialTime, state.getPositions()[0][1], 1e-6);
+
+    if (scenario == 0) {
+        ASSERT_EQUAL(maximumStepSize, dt);
+    }
+    else if (scenario == 1 || scenario == 5) {
+        double remainingTime = targetTime-initialTime;
+        if (scenario == 1) {
+            remainingTime = targetTime-(initialTime+4*maximumStepSize);
+            ASSERT(dt < maximumStepSize);
+        }
+        ASSERT(dt == remainingTime || dt == (double) (float) remainingTime);
+    }
+    else if (scenario == 2) {
+        ASSERT_EQUAL(1.0, dt);
+    }
+    else if (scenario == 3) {
+        ASSERT(dt == maximumStepSize || dt == (double) (float) maximumStepSize);
+    }
+    else if (scenario == 4) {
+        // Seven error-limited steps leave about 0.007875 for the eighth step.
+        ASSERT(dt > 0.007 && dt < 0.009);
+    }
+
+    if (scenario == 5) {
+        for (int i = 0; i < 2; i++) {
+            integrator.stepTo(targetTime-0.1*i);
+            State unchanged = context.getState(State::Positions | State::Velocities);
+            ASSERT_EQUAL(state.getTime(), unchanged.getTime());
+            ASSERT_EQUAL(state.getStepCount(), unchanged.getStepCount());
+            ASSERT_EQUAL(dt, integrator.getStepSize());
+            for (int j = 0; j < 3; j++) {
+                ASSERT_EQUAL(state.getPositions()[0][j], unchanged.getPositions()[0][j]);
+                ASSERT_EQUAL(state.getVelocities()[0][j], unchanged.getVelocities()[0][j]);
+            }
+        }
+    }
+}
+
+void testTimeConsistency() {
+    for (int scenario = 0; scenario < 6; scenario++)
+        testTimeConsistency(scenario);
+}
 
 void testSingleBond() {
     System system;
@@ -429,6 +567,7 @@ void runPlatformTests();
 int main(int argc, char* argv[]) {
     try {
         initializeTests(argc, argv);
+        testTimeConsistency();
         testSingleBond();
         testConstraints();
         testConstrainedClusters();

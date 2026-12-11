@@ -3353,7 +3353,8 @@ double CommonIntegrateVariableVerletStepKernel::execute(ContextImpl& context, co
     // Select the step size to use.
 
     bool useDouble = cc.getUseDoublePrecision() || cc.getUseMixedPrecision();
-    double maxStepSize = maxTime-cc.getTime();
+    const double remainingTime = maxTime-cc.getTime();
+    double maxStepSize = remainingTime;
     if (integrator.getMaximumStepSize() > 0)
         maxStepSize = min(integrator.getMaximumStepSize(), maxStepSize);
     float maxStepSizeFloat = (float) maxStepSize;
@@ -3390,11 +3391,11 @@ double CommonIntegrateVariableVerletStepKernel::execute(ContextImpl& context, co
     double dt = cc.getIntegrationUtilities().getLastStepSize();
     double time = cc.getTime()+dt;
     if (useDouble) {
-        if (dt == maxStepSize)
+        if (dt == remainingTime)
             time = maxTime; // Avoid round-off error
     }
     else {
-        if (dt == maxStepSizeFloat)
+        if (dt == (float) remainingTime)
             time = maxTime; // Avoid round-off error
     }
     cc.setTime(time);
@@ -3484,7 +3485,8 @@ double CommonIntegrateVariableLangevinStepKernel::execute(ContextImpl& context, 
 
     // Select the step size to use.
 
-    double maxStepSize = maxTime-cc.getTime();
+    const double remainingTime = maxTime-cc.getTime();
+    double maxStepSize = remainingTime;
     if (integrator.getMaximumStepSize() > 0)
         maxStepSize = min(integrator.getMaximumStepSize(), maxStepSize);
     float maxStepSizeFloat = (float) maxStepSize;
@@ -3522,11 +3524,11 @@ double CommonIntegrateVariableLangevinStepKernel::execute(ContextImpl& context, 
     double dt = cc.getIntegrationUtilities().getLastStepSize();
     double time = cc.getTime()+dt;
     if (useDouble) {
-        if (dt == maxStepSize)
+        if (dt == remainingTime)
             time = maxTime; // Avoid round-off error
     }
     else {
-        if (dt == maxStepSizeFloat)
+        if (dt == (float) remainingTime)
             time = maxTime; // Avoid round-off error
     }
     cc.setTime(time);

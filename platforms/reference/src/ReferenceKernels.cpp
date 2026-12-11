@@ -3052,12 +3052,13 @@ double ReferenceIntegrateVariableLangevinStepKernel::execute(ContextImpl& contex
         prevFriction = friction;
         prevErrorTol = errorTol;
     }
-    double maxStepSize = maxTime-data.time;
+    const double remainingTime = maxTime-data.time;
+    double maxStepSize = remainingTime;
     if (integrator.getMaximumStepSize() > 0)
         maxStepSize = min(integrator.getMaximumStepSize(), maxStepSize);
     dynamics->update(context.getSystem(), posData, velData, forceData, masses, maxStepSize, integrator.getConstraintTolerance(), extractBoxVectors(context));
     data.time += dynamics->getDeltaT();
-    if (dynamics->getDeltaT() == maxStepSize)
+    if (dynamics->getDeltaT() == remainingTime)
         data.time = maxTime; // Avoid round-off error
     data.stepCount++;
     return dynamics->getDeltaT();
@@ -3094,12 +3095,13 @@ double ReferenceIntegrateVariableVerletStepKernel::execute(ContextImpl& context,
         dynamics->setVirtualSites(extractVirtualSites(context));
         prevErrorTol = errorTol;
     }
-    double maxStepSize = maxTime-data.time;
+    const double remainingTime = maxTime-data.time;
+    double maxStepSize = remainingTime;
     if (integrator.getMaximumStepSize() > 0)
         maxStepSize = min(integrator.getMaximumStepSize(), maxStepSize);
     dynamics->update(context.getSystem(), posData, velData, forceData, masses, maxStepSize, integrator.getConstraintTolerance(), extractBoxVectors(context));
     data.time += dynamics->getDeltaT();
-    if (dynamics->getDeltaT() == maxStepSize)
+    if (dynamics->getDeltaT() == remainingTime)
         data.time = maxTime; // Avoid round-off error
     data.stepCount++;
     return dynamics->getDeltaT();
