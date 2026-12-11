@@ -8,6 +8,7 @@ import sys
 import platform
 import numpy
 from setuptools import setup
+from setuptools.command.install import install as SetuptoolsInstall
 from Cython.Build import cythonize
 
 MAJOR_VERSION_NUM='@OPENMM_MAJOR_VERSION@'
@@ -27,7 +28,7 @@ def reportError(message):
 def removeRecursive(dir):
     for file in os.listdir(dir):
         path = os.path.join(dir, file)
-        if os.path.isdir(path):
+        if os.path.isdir(path) and not os.path.islink(path):
             removeRecursive(path)
         else:
             os.remove(path)
@@ -46,7 +47,25 @@ def removePackage(mod, verbose):
                 sys.stdout.write('REMOVING "%s"\n' % installPath)
             removeRecursive(installPath)
 
-def uninstall(verbose=True):
+def isRootStagingPath(root):
+    return not root or os.path.normpath(root).rstrip('/\\') == ''
+
+def removeInstalledPackageDir(installLib, relParts, verbose):
+    targetRoot = os.path.realpath(installLib)
+    candidate = os.path.join(targetRoot, *relParts)
+    if not os.path.exists(candidate) or not os.path.isdir(candidate):
+        return
+    if os.path.realpath(candidate) != candidate:
+        return
+    if verbose:
+        sys.stdout.write('REMOVING "%s"\n' % candidate)
+    removeRecursive(candidate)
+
+def uninstall(installLib=None, verbose=True):
+    if installLib is not None:
+        for relParts in (('simtk', 'openmm'), ('simtk', 'unit'), ('openmm',)):
+            removeInstalledPackageDir(installLib, relParts, verbose)
+        return
     save_path=sys.path[:]
     sys.path=[]
     for item in save_path:
@@ -70,6 +89,19 @@ def uninstall(verbose=True):
     except ImportError:
         pass
     sys.path=save_path
+
+class OpenMMInstall(SetuptoolsInstall):
+    def run(self):
+        if (not self.dry_run
+                and isRootStagingPath(self.root)
+                and not os.environ.get('DESTDIR')
+                and not os.environ.get('OPENMM_SKIP_UNINSTALL')
+                and self.install_lib):
+            try:
+                uninstall(installLib=self.install_lib)
+            except Exception:
+                pass
+        SetuptoolsInstall.run(self)
 
 
 def writeVersionPy(filename="openmm/version.py", major_version_num=MAJOR_VERSION_NUM,
@@ -262,6 +294,8 @@ def buildKeywordDictionary(major_version_num=MAJOR_VERSION_NUM,
         language="c++",
     ))
 
+    setupKeywords["cmdclass"] = {"install": OpenMMInstall}
+
     outputString = ''
     firstTab     = 40
     secondTab    = 60
@@ -281,10 +315,6 @@ def main():
         macVersion = [int(x) for x in platform.mac_ver()[0].split('.')]
         if tuple(macVersion) < (10, 5):
             reportError("OpenMM requires Mac OS X Leopard (10.5) or better.")
-    try:
-        uninstall()
-    except:
-        pass
     setupKeywords=buildKeywordDictionary()
     writeVersionPy()
     setup(**setupKeywords)
