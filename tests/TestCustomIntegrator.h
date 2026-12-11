@@ -1139,27 +1139,34 @@ void testInitialTemperature() {
     // Check temperature initialization for a collection of randomly placed particles
     const int numParticles = 50000;
     const int nDoF = 3 * numParticles;
+    const int numInit = 8;
     const double targetTemperature = 300;
-    System system;
     OpenMM_SFMT::SFMT sfmt;
     init_gen_rand(0, sfmt);
     std::vector<Vec3> positions(numParticles);
 
     for (int i = 0; i < numParticles; i++) {
-        system.addParticle(1.0);
         positions[i][0] = genrand_real2(sfmt);
         positions[i][1] = genrand_real2(sfmt);
         positions[i][2] = genrand_real2(sfmt);
     }
 
-    CustomIntegrator integrator(0.001);
-    Context context(system, integrator, platform);
-    context.setPositions(positions);
-    context.setVelocitiesToTemperature(targetTemperature);
-    auto velocities = context.getState(State::Velocities).getVelocities();
-    double kineticEnergy = 0;
-    for(const auto &v : velocities) kineticEnergy += 0.5 * v.dot(v);
-    double temperature = (2*kineticEnergy / (nDoF*BOLTZ));
+    double totalKineticEnergy = 0;
+    for (int slot = 0; slot < numInit; slot++) {
+        System system;
+        for (int i = 0; i < numParticles; i++)
+            system.addParticle(1.0);
+        CustomIntegrator integrator(0.001);
+        Context context(system, integrator, platform);
+        context.setPositions(positions);
+        context.setVelocitiesToTemperature(targetTemperature);
+        auto velocities = context.getState(State::Velocities).getVelocities();
+        double kineticEnergy = 0;
+        for (int i = 0; i < numParticles; i++)
+            kineticEnergy += 0.5 * system.getParticleMass(i) * velocities[i].dot(velocities[i]);
+        totalKineticEnergy += kineticEnergy;
+    }
+    double temperature = (2*totalKineticEnergy / (numInit*nDoF*BOLTZ));
     ASSERT_USUALLY_EQUAL_TOL(targetTemperature, temperature, 0.01);
 }
 
